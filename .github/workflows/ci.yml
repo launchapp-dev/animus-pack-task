@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Validate pack manifest + workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install validators
+        run: pip install pyyaml tomli
+
+      - name: Validate pack.toml
+        run: |
+          python - <<'PY'
+          import tomli
+          with open("pack.toml", "rb") as f:
+              data = tomli.load(f)
+          for key in ("schema", "id", "version", "kind"):
+              assert key in data, f"missing top-level key: {key}"
+          assert data["schema"] == "animus.pack.v1", "schema mismatch"
+          assert data["id"] == "animus.task", "id mismatch"
+          assert data["kind"] == "domain-pack", "kind mismatch"
+          assert "workflows" in data and "exports" in data["workflows"], "missing [workflows.exports]"
+          print(f"pack.toml ok: id={data['id']} version={data['version']} exports={len(data['workflows']['exports'])}")
+          PY
+
+      - name: Validate workflow YAML
+        run: |
+          python - <<'PY'
+          import yaml, glob
+          files = sorted(glob.glob("workflows/**/*.yaml", recursive=True))
+          assert files, "no workflow files found"
+          for path in files:
+              with open(path) as f:
+                  doc = yaml.safe_load(f)
+              assert "workflows" in doc, f"{path}: missing workflows"
+              print(f"{path}: ok ({len(doc.get('phases', {}))} phases, {len(doc['workflows'])} workflows)")
+          PY
+
+      - name: Check required files
+        run: |
+          for f in README.md LICENSE pack.toml runtime/agent-runtime.overlay.yaml; do
+            test -f "$f" || { echo "missing: $f"; exit 1; }
+          done
